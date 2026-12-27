@@ -32,6 +32,17 @@ export SOME_TOKEN=...   # never commit this
 
 Open a new terminal to load everything.
 
+### Blender preferences
+
+Blender's preferences are copied, not symlinked: Blender replaces `userpref.blend` with a new file every time it saves, which would break a link. Quit Blender, then:
+
+```bash
+blender-prefs restore   # repo -> Blender (the old file is backed up first)
+blender-prefs save      # Blender -> repo, after changing preferences; then commit
+```
+
+It uses the newest Blender version folder it finds; pass `--version 5.3` to pick one. Add-ons and extensions themselves aren't stored, only which ones are enabled, so install them again in Blender after restoring.
+
 ## What's here
 
 | Path | What it is |
@@ -44,6 +55,8 @@ Open a new terminal to load everything.
 | `bin/extract` | Unpacks any common archive *(exercise 1)* |
 | `bin/new-exercise` | Starts a correctly named branch for an issue *(exercise 2)* |
 | `bin/pr-ready` | Runs format, build and test the way CI does *(exercise 3)* |
+| `bin/blender-prefs` | Copies Blender's saved preferences into `blender/` and back |
+| `blender/userpref.blend` | My Blender preferences (Edit → Preferences) |
 | `tests/` | bats tests for every script |
 
 Every script supports `--help`.

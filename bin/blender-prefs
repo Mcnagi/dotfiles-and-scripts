@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# blender-prefs — copy Blender's saved preferences (userpref.blend) into this repo
+# and back out again.
+#
+# Why copy instead of symlink like install.sh does? When Blender saves preferences
+# it writes a temporary file and renames it over userpref.blend, which replaces a
+# symlink with a plain file. The link would break silently on the first save.
+# Blender's config folder is also per-version (…/Blender/5.3/config), so one fixed
+# link target wouldn't survive an upgrade anyway.
+
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: blender-prefs save|restore [--version X.Y] [--dry-run] [--help]
+
+Copy Blender's saved preferences (userpref.blend) between Blender and this repo.
+
+  save            copy Blender's userpref.blend into blender/userpref.blend
+  restore         copy blender/userpref.blend into Blender's config folder;
+                  the file already there is moved to ~/.dotfiles-backup/ first
+  -v, --version   Blender version folder to use (default: the newest one found)
+  -n, --dry-run   show what would happen without changing anything
+  -h, --help      show this help
+
+Quit Blender before restoring: it saves preferences on exit and would
+overwrite the restored file.
+
+Blender's config folder is found the same way Blender finds it:
+  $BLENDER_USER_CONFIG if set, otherwise
+  macOS: ~/Library/Application Support/Blender/<version>/config
+  Linux: ${XDG_CONFIG_HOME:-~/.config}/blender/<version>/config
+EOF
+}
+
+die() { echo "blender-prefs: $*" >&2; exit 1; }
+usage_error() { echo "blender-prefs: $*" >&2; usage >&2; exit 2; }
+
+command=""
+version=""
+dry_run=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    save | restore)
+      [[ -z "$command" ]] || usage_error "give only one of save or restore"
+      command="$1"
+      ;;
+    -v | --version)
+      [[ $# -ge 2 ]] || usage_error "--version needs a version, e.g. 5.3"
+      version="$2"
+      shift
+      ;;
+    -n | --dry-run) dry_run=true ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage_error "unknown option '$1'" ;;
+  esac
+  shift
+done
+[[ -n "$command" ]] || usage_error "say save or restore"
+
+dotfiles="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+repo_file="$dotfiles/blender/userpref.blend"
+
+run() {
+  if "$dry_run"; then
+    echo "would run: $*"
+  else
+    "$@"
+  fi
+}
+
+# Where Blender keeps its per-version folders on this OS.
+versions_root() {
+  case "$(uname -s)" in
+    Darwin) echo "$HOME/Library/Application Support/Blender" ;;
+    *) echo "${XDG_CONFIG_HOME:-$HOME/.config}/blender" ;;
+  esac
+}
+
+# The newest version folder under $1, e.g. 5.3 (sort -V orders 5.10 after 5.9).
+newest_version() {
+  find "$1" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*.[0-9]*' -exec basename {} \; 2>/dev/null |
+    sort -V | tail -n 1
+}
+
+if [[ -n "${BLENDER_USER_CONFIG:-}" ]]; then
+  config_dir="$BLENDER_USER_CONFIG"
+else
+  root="$(versions_root)"
+  if [[ -z "$version" ]]; then
+    version="$(newest_version "$root")"
+    [[ -n "$version" ]] || die "no Blender version folders in $root — start Blender once, or pass --version"
+  fi
+  config_dir="$root/$version/config"
+fi
+blender_file="$config_dir/userpref.blend"
+
+case "$command" in
+  save)
+    [[ -f "$blender_file" ]] ||
+      die "no saved preferences at $blender_file — in Blender use Edit > Preferences > Save Preferences"
+    if [[ -f "$repo_file" ]] && cmp -s "$blender_file" "$repo_file"; then
+      echo "already up to date: $repo_file"
+      exit 0
+    fi
+    run mkdir -p "$(dirname "$repo_file")"
+    run cp "$blender_file" "$repo_file"
+    "$dry_run" || echo "saved $blender_file -> $repo_file"
+    ;;
+  restore)
+    [[ -f "$repo_file" ]] || die "nothing to restore: $repo_file doesn't exist — run 'blender-prefs save' first"
+    if [[ -f "$blender_file" ]] && cmp -s "$repo_file" "$blender_file"; then
+      echo "already up to date: $blender_file"
+      exit 0
+    fi
+    if [[ -e "$blender_file" ]]; then
+      backup="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)/blender/userpref.blend"
+      run mkdir -p "$(dirname "$backup")"
+      run mv "$blender_file" "$backup"
+      "$dry_run" || echo "old preferences moved to $backup"
+    fi
+    run mkdir -p "$config_dir"
+    run cp "$repo_file" "$blender_file"
+    "$dry_run" || echo "restored $repo_file -> $blender_file"
+    ;;
+esac
